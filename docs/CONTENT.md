@@ -246,8 +246,9 @@ python3 scripts/declare-image.py content/bands/<band>/band.md band <band-slug>.w
 
 ## `tracks/<slug>.md` (formato storico)
 
-È il formato dei file **che ci sono oggi** in `content/`: un file per brano, front-matter con
-l'anagrafica **e i blocchi di testo inline**, corpo dopo i `---` per le note redazionali.
+È il formato **storico** di questo repo: fino alla migrazione (D96/D97) `content/` aveva un file per
+brano, front-matter con l'anagrafica **e i blocchi di testo inline**, corpo dopo i `---` per le note
+redazionali. Oggi non c'è più nessun file così: il loader lo legge ancora per i repo che ne hanno.
 
 ```yaml
 ---
@@ -356,9 +357,9 @@ Quando lo **stesso brano** compare in **due album di due artisti diversi** (es. 
 
 ## `tracks/<slug>/` (formato attuale)
 
-È il formato che `lyrica new brano` crea e che `lyrica migrate` produce. Il loader lo legge
-già (`internal/content/trackfolder.go`), ma i contenuti in repo sono ancora quasi tutti nel
-formato a file unico.
+È il formato che `lyrica new brano` crea, che `lyrica migrate` produce e **l'unico in uso**: la
+migrazione è finita e non resta nessun `tracks/<slug>.md`. Il loader è in
+`internal/content/trackfolder.go`.
 
 ```
 tracks/<slug>/
