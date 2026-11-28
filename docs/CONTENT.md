@@ -43,8 +43,7 @@ content/
         └── <album-slug>/
             ├── album.md                # anagrafica dell'album + tracklist
             └── tracks/
-                ├── <track-slug>.md     # FORMATO ATTUALE: testo originale + traduzioni inline
-                └── <track-slug>/       # DESTINAZIONE: una cartella per brano
+                └── <track-slug>/       # cartella per brano: song.md + un file per lingua
                     ├── song.md
                     ├── original-<lang>.md
                     └── <lang>.md
@@ -245,7 +244,7 @@ python3 scripts/declare-image.py content/bands/<band>/band.md band <band-slug>.w
 - Serve **ImageMagick** (`brew install imagemagick`), `curl` e `python3`: se manca qualcosa, gli script escono con un errore esplicito e non scrivono nulla.
 - MusicBrainz accetta **una richiesta al secondo**: gli script aspettano da soli fra una ricerca e l'altra. Duecento album richiedono qualche minuto, non duecento click.
 
-## `tracks/<slug>.md` (formato attuale)
+## `tracks/<slug>.md` (formato storico)
 
 È il formato dei file **che ci sono oggi** in `content/`: un file per brano, front-matter con
 l'anagrafica **e i blocchi di testo inline**, corpo dopo i `---` per le note redazionali.
@@ -355,7 +354,7 @@ Quando lo **stesso brano** compare in **due album di due artisti diversi** (es. 
 - **L'altro album** tiene la voce di tracklist **senza file**, con `status: pending` (la tracklist è il disco intero, D90): lì `pending` non significa "testo non scritto" ma "questo testo vive nell'album dell'altro artista".
 - **Entrambe le pagine band** linkano il brano (`track.HasArtist`), quindi la traduzione è raggiungibile anche dall'artista che non ospita il file.
 
-## `tracks/<slug>/` (destinazione: una cartella per brano)
+## `tracks/<slug>/` (formato attuale)
 
 È il formato che `lyrica new brano` crea e che `lyrica migrate` produce. Il loader lo legge
 già (`internal/content/trackfolder.go`), ma i contenuti in repo sono ancora quasi tutti nel
