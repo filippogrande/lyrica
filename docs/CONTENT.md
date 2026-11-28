@@ -1,25 +1,37 @@
 # CONTENT — schema dei contenuti e come si aggiungono
 
-## Stato: due formati, uno in arrivo
+## Dove vivono i contenuti: contratto di stabilità
 
-Oggi i contenuti in repo sono nel **formato a file unico** (`tracks/<slug>.md`): un file per brano con
-front-matter e blocchi di testo inline. È questo il formato descritto nella sezione
-`tracks/<slug>.md` più sotto, ed è quello che il loader legge oggi per tutto il catalogo.
+Dal distacco i contenuti vivono nel repo **`filippogrande/lyrica-content`** (schema `1`, file `SCHEMA`),
+separati dal codice che sta in `filippogrande/lyrica` (D112). Il legame fra i due repo è **questo
+contratto**, non un submodule: un submodule legherebbe i commit, e un fix di testo cambierebbe lo SHA
+del repo del sito.
 
-Il **formato a cartella** (`tracks/<slug>/` con `song.md` e un file per lingua) è la
-destinazione: lo crea `lyrica new brano`, lo legge il loader, e `lyrica migrate` lo produce a
-partire dal formato precedente. Per questo la sezione `tracks/<slug>/` è marcata come
-**destinazione**: i file su disco sono ancora quasi tutti nel formato a file unico.
+Cinque regole, valide per ogni modifica futura:
 
-Il passaggio si fa **con la migrazione, non a mano**:
+1. **Nessun campo obbligatorio nuovo.** Un campo nasce sempre opzionale, con un default che riproduce
+   il comportamento attuale: i file già scritti restano validi senza essere toccati.
+2. **Il layout è congelato.** `bands/<band>/<album>/tracks/<slug>/` con `song.md`, `original-<lang>.md`
+   e `<lang>.md` non cambia più. Se serve una forma nuova si aggiunge un file opzionale accanto: non si
+   rinomina e non si sposta.
+3. **Gli enum crescono soltanto.** I valori di `status` (`pending`, `instrumental`) e di `role`
+   (`primary`, `featuring`, `equal`) si aggiungono; non si rinominano e non si tolgono.
+4. **Le regole nuove del validatore nascono come warning.** Diventano errori solo quando i contenuti
+   sono già a posto: una PR di codice non può rendere rosso il repo dei contenuti il giorno stesso.
+5. **`locales/` è contenuto.** Una lingua dell'interfaccia è un dato, non codice. Finché la build legge
+   i locale dal repo del codice, una traduzione in una lingua nuova chiede ancora una modifica lì: è
+   l'unica dipendenza residua, dichiarata.
 
-```
-go run ./cmd/lyrica migrate [--band <slug>]          # prova: dice cosa farebbe
-go run ./cmd/lyrica migrate --apply                  # scrive davvero
-```
+**Fuori dal contratto**, e va detto: un contenuto che usa un campo che la versione del codice in
+produzione non conosce non è supportato. L'ordine è: campo nel codice, poi uso nei testi.
 
-oppure da browser: **Actions → Migrazione brani (cartella per brano) → Run workflow**
-(`.github/workflows/migrazione-brani.yml`), che apre una PR.
+## Stato: un solo formato
+
+Tutti i brani sono nel **formato a cartella** (`tracks/<slug>/` con `song.md` e un file per lingua): la
+migrazione dal vecchio file unico è finita e non resta nessun `tracks/<slug>.md`. Il loader legge
+ancora anche il formato a file unico (D96/D97) e `lyrica migrate` esiste per i repo che ne hanno
+ancora, ma qui non serve più: la sezione `tracks/<slug>.md` più sotto resta come riferimento del
+formato storico.
 
 ## Struttura delle cartelle
 
@@ -453,9 +465,16 @@ lyrica serve      # serve il risultato su una porta locale
 
 ### 5. Pubblicazione
 
-- Commit su un **branch** (`content/<band-slug>`).
-- **Pull Request** verso `main`.
-- La CI **valida i contenuti**; il merge in `main` fa deploy.
+Due corsie (D112):
+
+- **Fix a un testo già pubblicato**: commit diretto su `main` del repo `lyrica-content`, senza PR. La
+  CI valida; se la validazione passa il sito pubblica, altrimenti resta online l'ultima versione buona.
+- **Brano o lotto nuovo**: branch `content/<band-slug>` + **Pull Request**, come sempre: lì la
+  revisione serve, e la CI valida i contenuti prima del merge.
+
+**Fino al distacco** (quando il sito è ancora costruito dal repo `lyrica`) i contenuti si modificano
+ancora lì, con branch + PR e deploy dell'immagine: il repo `lyrica-content` è già la copia completa con
+la storia, ma non è ancora la sorgente della build.
 
 ### Checklist prima di aprire la PR
 
@@ -486,6 +505,9 @@ La versione completa si può scrivere per **ogni** lingua di `original_langs`, n
 ### Aggiungere una lingua all'interfaccia
 
 Copia `locales/it.yaml` in `locales/<lang>.yaml` e traduci i **valori**, non le chiavi. Il build genera `/<lang>/...` con hreflang. Una lingua di traduzione senza il suo file di locale è un **errore della build** (`interfaceLangs` in `internal/build/build.go`).
+
+Per il contratto (D113) `locales/` è contenuto: fino al distacco vive ancora in `lyrica`, poi si sposta
+nel repo dei contenuti e la build lo legge da lì.
 
 Una traduzione verso una lingua che il catalogo ha **già come lingua originale** non fa nascere un'interfaccia in quella lingua (D96, confermata in D97): chi legge quella lingua legge già l'originale, quindi il pubblico non cambia. Il tedesco "completo" di un brano bilingue non chieda `locales/de.yaml`.
 
