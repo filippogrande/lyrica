@@ -1,0 +1,187 @@
+name: CI (PR)
+
+# Gate deterministici (build, gofmt, vet, test, validazione contenuti, gitleaks,
+# trivy) + review LLM advisory. Gli errori si rimandano come annotation: i log
+# del job richiedono il login.
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  compila:
+    name: Compila e testa
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # Il toolchain non arriva dal marketplace: si usa quello del runner se è
+      # già la versione giusta, altrimenti si scarica dal sito ufficiale di Go.
+      - name: Go 1.27.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=1.27.3
+          if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
+            echo "go ${V} già presente nel runner"
+            exit 0
+          fi
+          curl -sSfL "https://go.dev/dl/go${V}.linux-amd64.tar.gz" -o /tmp/go.tgz
+          rm -rf /tmp/goroot && mkdir -p /tmp/goroot
+          tar -C /tmp/goroot --strip-components=1 -xzf /tmp/go.tgz
+          echo "/tmp/goroot/bin" >> "$GITHUB_PATH"
+          /tmp/goroot/bin/go version
+
+      - name: Risolvi le dipendenze
+        run: go mod tidy
+
+      - name: Genera i template Templ
+        run: |
+          set -euo pipefail
+          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+            echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
+            exit 1
+          fi
+
+      # Advisory, non bloccante: il repo ha 9 file mai passati da gofmt (build e
+      # render). Formattarli è una PR a parte, non un permesso per toccare il
+      # codice dentro la migrazione della CI.
+      - name: Formattazione (advisory)
+        continue-on-error: true
+        run: |
+          OUT="$(gofmt -l cmd internal)"
+          if [ -n "$OUT" ]; then
+            echo "::warning::file non formattati: ${OUT}"
+          else
+            echo "gofmt: tutto formattato"
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          if ! go test ./... > /tmp/test.log 2>&1; then
+            echo "::error::go test fallito: $(awk '{printf "%s%%0A", $0}' /tmp/test.log | head -c 3000)"
+            exit 1
+          fi
+
+  valida:
+    name: Valida e genera
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Go 1.27.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=1.27.3
+          if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
+            echo "go ${V} già presente nel runner"
+            exit 0
+          fi
+          curl -sSfL "https://go.dev/dl/go${V}.linux-amd64.tar.gz" -o /tmp/go.tgz
+          rm -rf /tmp/goroot && mkdir -p /tmp/goroot
+          tar -C /tmp/goroot --strip-components=1 -xzf /tmp/go.tgz
+          echo "/tmp/goroot/bin" >> "$GITHUB_PATH"
+          /tmp/goroot/bin/go version
+
+      - name: Risolvi le dipendenze
+        run: go mod tidy
+
+      - name: Genera i template Templ
+        run: |
+          set -euo pipefail
+          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+            echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
+            exit 1
+          fi
+
+      - name: Valida i contenuti
+        run: go run ./cmd/lyrica valida
+
+      - name: Genera il sito
+        run: go run ./cmd/lyrica build
+
+      - name: Controlla che le pagine attese esistano
+        run: |
+          set -euo pipefail
+          test -f public/it/index.html
+          test -f public/it/bands/index.html
+          test -f public/en/index.html
+          test -f public/it/search-index.json
+          test -f public/en/search-index.json
+          echo "pagine generate:"
+          find public -name '*.html' | sort
+
+  secrets:
+    name: Segreti
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: http://10.0.0.5:8300/Filippo/ci-templates/secrets-scan@main
+
+  security:
+    name: Sicurezza
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: http://10.0.0.5:8300/Filippo/ci-templates/security-scan@main
+
+  review:
+    name: Review LLM (advisory)
+    runs-on: ubuntu-latest
+    # Ultima di proposito: è advisory e con un runner solo non deve rubare lo
+    # slot al job che produce l'immagine.
+    needs:
+      - image
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Review bug (consiglia soltanto)
+        continue-on-error: true
+        uses: http://10.0.0.5:8300/Filippo/ci-templates/llm-review@main
+        with:
+          profile: bugs
+          scope: diff
+          fail-on: none
+          max-bytes: "20000"
+          gateway-key: ${{ secrets.OPENCODE_API_KEY }}
+      - name: Review sicurezza (consiglia soltanto)
+        continue-on-error: true
+        uses: http://10.0.0.5:8300/Filippo/ci-templates/llm-review@main
+        with:
+          profile: security
+          exposure: lan
+          scope: diff
+          fail-on: none
+          max-bytes: "20000"
+          gateway-key: ${{ secrets.OPENCODE_API_KEY }}
+
+  image:
+    name: Immagine (PR, solo amd64)
+    runs-on: ubuntu-latest
+    needs:
+      - compila
+      - valida
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: http://10.0.0.5:8300/Filippo/ci-templates/docker-build-push@main
+        with:
+          image: filippogrande/lyrica
+          tags: "pr-${{ github.event.pull_request.number }},sha"
+          username: ${{ secrets.DOCKERHUB_USER }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}

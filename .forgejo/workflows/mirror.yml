@@ -1,0 +1,43 @@
+name: Mirror su GitHub
+
+# Il repo su Forgejo è la sorgente; GitHub è la copia pubblica. Si pushano solo
+# main e i tag: un branch di lavoro non deve finire su GitHub, e le
+# cancellazioni si propagano (voluto).
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  mirror:
+    name: Push main e tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Push main e tag su GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.MIRROR_GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::secret MIRROR_GH_TOKEN assente o vuoto: nessun push tentato"
+            exit 1
+          fi
+          AUTH="oauth2"
+          URL="https://${AUTH}:${GH_TOKEN}@github.com/filippogrande/lyrica.git"
+          LOCAL="$(git rev-parse HEAD)"
+          git remote add github "$URL"
+          git push github HEAD:main
+          git push github --tags
+          REMOTE="$(git ls-remote "$URL" refs/heads/main | awk '{print $1}')"
+          if [ "$LOCAL" != "$REMOTE" ]; then
+            echo "::error::GitHub main (${REMOTE:0:7}) diverso dal locale (${LOCAL:0:7})"
+            exit 1
+          fi
+          echo "verificato: main su GitHub = ${REMOTE:0:7}"

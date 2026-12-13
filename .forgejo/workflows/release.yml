@@ -1,0 +1,110 @@
+name: Release
+
+# Solo da main: latest + sha, due architetture. Il deploy resta manuale
+# (docker compose pull && up -d) e nessun workflow tocca il master.
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  compila:
+    name: Compila e testa
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Go 1.27.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=1.27.3
+          if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
+            echo "go ${V} già presente nel runner"
+            exit 0
+          fi
+          curl -sSfL "https://go.dev/dl/go${V}.linux-amd64.tar.gz" -o /tmp/go.tgz
+          rm -rf /tmp/goroot && mkdir -p /tmp/goroot
+          tar -C /tmp/goroot --strip-components=1 -xzf /tmp/go.tgz
+          echo "/tmp/goroot/bin" >> "$GITHUB_PATH"
+          /tmp/goroot/bin/go version
+
+      - name: Risolvi le dipendenze
+        run: go mod tidy
+
+      - name: Genera i template Templ
+        run: |
+          set -euo pipefail
+          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+            echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
+            exit 1
+          fi
+
+      - name: Vet, build, test
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go build ./...
+          if ! go test ./... > /tmp/test.log 2>&1; then
+            echo "::error::go test fallito: $(awk '{printf "%s%%0A", $0}' /tmp/test.log | head -c 3000)"
+            exit 1
+          fi
+
+  valida:
+    name: Valida e genera
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Go 1.27.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=1.27.3
+          if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
+            echo "go ${V} già presente nel runner"
+            exit 0
+          fi
+          curl -sSfL "https://go.dev/dl/go${V}.linux-amd64.tar.gz" -o /tmp/go.tgz
+          rm -rf /tmp/goroot && mkdir -p /tmp/goroot
+          tar -C /tmp/goroot --strip-components=1 -xzf /tmp/go.tgz
+          echo "/tmp/goroot/bin" >> "$GITHUB_PATH"
+          /tmp/goroot/bin/go version
+
+      - name: Risolvi le dipendenze
+        run: go mod tidy
+
+      - name: Genera i template Templ
+        run: |
+          set -euo pipefail
+          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+            echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
+            exit 1
+          fi
+
+      - name: Valida i contenuti e genera il sito
+        run: |
+          go run ./cmd/lyrica valida
+          go run ./cmd/lyrica build
+          test -f public/it/index.html
+          test -f public/en/search-index.json
+
+  image:
+    name: Immagine (amd64 + arm64)
+    runs-on: ubuntu-latest
+    needs:
+      - compila
+      - valida
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: http://10.0.0.5:8300/Filippo/ci-templates/docker-build-push@main
+        with:
+          image: filippogrande/lyrica
+          tags: "latest,sha"
+          platforms: linux/amd64,linux/arm64
+          username: ${{ secrets.DOCKERHUB_USER }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}

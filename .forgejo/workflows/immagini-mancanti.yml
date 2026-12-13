@@ -1,0 +1,137 @@
+name: Immagini mancanti
+
+# Un click e basta: cerca le immagini che mancano (foto delle band e cover degli
+# album), le scarica dagli archivi pubblici e apre una PR con tutte insieme.
+#
+# Niente MBID da copiare a mano: la band si riconosce dal nome in band.md,
+# l'album dal titolo e dall'anno in album.md (D86).
+#
+# Chiavi fanart.tv: secret del repo FANART_API_KEY / FANART_CLIENT_KEY (servono
+# solo per le foto delle band: le cover non richiedono chiavi).
+#
+# Il report con gli esiti finisce nel riepilogo del run (Summary): leggi quello
+# prima di mergiare, perché la corrispondenza è automatica (D86).
+#
+# La PR la apre il workflow e la mergia Filippo: il workflow non merge mai.
+#
+# Un'immagine che non riesce NON deve far perdere le altre: il passo che scarica
+# non blocca il job (continue-on-error), così la PR si apre lo stesso con quelle
+# riuscite, e il job risulta rosso alla fine per segnalare che qualcosa è andato
+# storto (il motivo sta nel report).
+
+on:
+  workflow_dispatch:
+    inputs:
+      band:
+        description: "Opzionale: una sola band (slug). Vuoto = tutte le band."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  BRANCH_IMMAGINI: immagini/mancanti
+
+jobs:
+  immagini:
+    name: Cerca, scarica e apri la PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Il branch delle immagini si porta in pari con main PRIMA di scaricare:
+      # così il push è un fast-forward e, soprattutto, un'immagine non viene
+      # committata sopra una versione vecchia di un file di contenuto (che
+      # rimetterebbe dentro quello che main ha già cambiato).
+      - name: Porta il branch delle immagini in pari con main
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --no-tags --unshallow origin
+          fi
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          MAIN_SHA="$(git rev-parse refs/remotes/origin/main)"
+          if git ls-remote --exit-code --heads origin "$BRANCH_IMMAGINI" >/dev/null 2>&1; then
+            git fetch --no-tags origin "+refs/heads/${BRANCH_IMMAGINI}:refs/remotes/origin/${BRANCH_IMMAGINI}"
+            git checkout -B "$BRANCH_IMMAGINI" "origin/$BRANCH_IMMAGINI"
+            if ! git merge --no-edit "$MAIN_SHA"; then
+              echo "::error::conflitto fra ${BRANCH_IMMAGINI} e main: va risolto a mano, il branch non è stato toccato"
+              exit 1
+            fi
+            echo "branch esistente, portato in pari con main (${MAIN_SHA})"
+          else
+            git checkout -B "$BRANCH_IMMAGINI" "$MAIN_SHA"
+            echo "branch nuovo: parto da main (${MAIN_SHA})"
+          fi
+
+      - name: ImageMagick
+        run: sudo apt-get update -qq && sudo apt-get install -y imagemagick
+
+      # L'input passa dall'ambiente, non interpolato nel comando: un valore
+      # scritto a mano non deve poter eseguire codice nel runner.
+      - name: Riempie le immagini mancanti
+        id: scarica
+        continue-on-error: true
+        env:
+          BAND: ${{ inputs.band }}
+          FANART_API_KEY: ${{ secrets.FANART_API_KEY }}
+          FANART_CLIENT_KEY: ${{ secrets.FANART_CLIENT_KEY }}
+        run: bash scripts/fetch-images.sh "$BAND"
+
+      - name: Commit, branch e PR
+        env:
+          BAND: ${{ inputs.band }}
+          TOKEN_SECRET: ${{ secrets.GITHUB_TOKEN }}
+          TOKEN_CONTEXT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TOKEN="${TOKEN_SECRET:-${TOKEN_CONTEXT:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "::error::nessun token disponibile per aprire la PR"
+            exit 1
+          fi
+          # Un input vuoto resta una variabile impostata: il default va chiesto
+          # con :- , non con : (cioè «${BAND:-tutte le band}» e mai «${BAND:x}»).
+          ETICHETTA="${BAND:-tutte le band}"
+          git config user.name "forgejo-actions[bot]"
+          git config user.email "forgejo-actions@noreply.localhost"
+          git checkout -B "$BRANCH_IMMAGINI"
+          if [ -d covers ]; then git add covers; fi
+          git add content
+          if git diff --cached --quiet; then
+            echo "::notice::nessuna immagine nuova: non c'è niente da committare"
+            exit 0
+          fi
+          FILE="$(git diff --cached --numstat | wc -l)"
+          git commit -m "content(immagini): riempie le immagini mancanti (${ETICHETTA})"
+          git push -u origin "$BRANCH_IMMAGINI"
+          export TITLE="content(immagini): riempie le immagini mancanti"
+          export BRANCH="$BRANCH_IMMAGINI"
+          export BODY="Immagini scaricate dagli archivi pubblici (Cover Art Archive per le cover, fanart.tv per le foto delle band) e convertite in 600x600 webp.
+
+          File toccati: ${FILE}
+
+          **Da guardare e approvare a mano.** La corrispondenza è automatica (nome della band; titolo e anno dell'album), quindi può pescare la release sbagliata (live, compilation, edizione estera). Il report degli esiti è nel riepilogo di questo run: Actions -> il run -> Summary."
+          JSON="$(python3 -c 'import json,os;print(json.dumps({"title":os.environ["TITLE"],"body":os.environ["BODY"],"head":os.environ["BRANCH"],"base":"main"}))')"
+          CODE="$(curl -sS -o /tmp/pr.json -w '%{http_code}' -X POST \
+            -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
+            -d "$JSON" "${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}/pulls")"
+          case "$CODE" in
+            201) echo "::notice::PR aperta e aggiornata";;
+            409) echo "::notice::PR già aperta e aggiornata";;
+            *) cat /tmp/pr.json; exit 1;;
+          esac
+
+      # Il job resta rosso se qualche immagine non è riuscita, ma la PR è già
+      # aperta: il rosso è il promemoria, non la perdita del lavoro fatto.
+      - name: Segnala le immagini non riuscite
+        if: steps.scarica.outcome == 'failure'
+        run: |
+          echo "::error::alcune immagini non sono riuscite: guarda il report nel riepilogo del run"
+          exit 1

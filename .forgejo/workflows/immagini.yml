@@ -1,0 +1,120 @@
+name: Immagini dagli archivi
+
+# Un click per immagine, dal browser: si scelgono tipo/MBID/slug, il runner
+# scarica dall'archivio pubblico, converte in 600x600 webp e apre una PR con
+# covers/<slug>.webp (più la riga nel file di contenuto, se lo indichi).
+#
+# Non gira da sola e non gira mai durante la build del sito: le immagini
+# restano nel repo e la CI non chiama nessuna API (D82, D85).
+#
+# Chiavi fanart.tv: secret del repo (Settings -> Secrets): FANART_API_KEY
+# (chiave di progetto) o FANART_CLIENT_KEY (personale). Servono solo alle foto
+# delle band: le cover non richiedono chiavi.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tipo:
+        description: "Cosa scaricare"
+        required: true
+        type: choice
+        options:
+          - cover
+          - band
+      mbid:
+        description: "MBID MusicBrainz: release-group per una cover, artist per una band"
+        required: true
+      slug:
+        description: "Slug: nome del file in covers/ (album-slug o band-slug)"
+        required: true
+      file_md:
+        description: "Opzionale: file di contenuto da aggiornare (es. content/bands/tbs/band.md)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  immagine:
+    name: Scarica e apri la PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: ImageMagick
+        run: sudo apt-get update -qq && sudo apt-get install -y imagemagick
+
+      # Gli input passano dall'ambiente, non interpolati nel comando: un valore
+      # scritto a mano non deve poter eseguire codice nel runner.
+      - name: Scarica l'immagine
+        env:
+          TIPO: ${{ inputs.tipo }}
+          MBID: ${{ inputs.mbid }}
+          SLUG: ${{ inputs.slug }}
+          FANART_API_KEY: ${{ secrets.FANART_API_KEY }}
+          FANART_CLIENT_KEY: ${{ secrets.FANART_CLIENT_KEY }}
+        run: bash scripts/fetch-covers.sh "$TIPO" "$MBID" "$SLUG"
+
+      - name: Aggiorna il file di contenuto
+        if: inputs.file_md != ''
+        env:
+          FILE_MD: ${{ inputs.file_md }}
+          TIPO: ${{ inputs.tipo }}
+          SLUG: ${{ inputs.slug }}
+        run: python3 scripts/declare-image.py "$FILE_MD" "$TIPO" "$SLUG.webp"
+
+      - name: Commit, branch e PR
+        env:
+          TIPO: ${{ inputs.tipo }}
+          SLUG: ${{ inputs.slug }}
+          FILE_MD: ${{ inputs.file_md }}
+          TOKEN_SECRET: ${{ secrets.GITHUB_TOKEN }}
+          TOKEN_CONTEXT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TOKEN="${TOKEN_SECRET:-${TOKEN_CONTEXT:-}}"
+          if [ -z "$TOKEN" ]; then
+            echo "::error::nessun token disponibile per aprire la PR"
+            exit 1
+          fi
+          if [ "$TIPO" = "band" ]; then
+            FONTE="fanart.tv"
+            RIGA="image: \"${SLUG}.webp\""
+          else
+            FONTE="Cover Art Archive"
+            RIGA="cover: \"${SLUG}.webp\""
+          fi
+          BRANCH="immagini/${SLUG}"
+          git config user.name "forgejo-actions[bot]"
+          git config user.email "forgejo-actions@noreply.localhost"
+          git checkout -B "$BRANCH"
+          git add covers
+          if [ -n "$FILE_MD" ]; then git add "$FILE_MD"; fi
+          if git diff --cached --quiet; then
+            echo "::notice::niente da committare: covers/${SLUG}.webp è già identico a quello nel repo"
+            exit 0
+          fi
+          git commit -m "content(immagini): ${SLUG} (${TIPO})"
+          git push -u origin "$BRANCH"
+          export TITLE="content(immagini): ${SLUG} (${TIPO})"
+          export BRANCH
+          export BODY="Immagine scaricata da ${FONTE}, convertita in 600x600 webp in \`covers/${SLUG}.webp\`.
+
+          Riga da avere nel file di contenuto: \`${RIGA}\`
+
+          Verifica: il job «Valida e genera» controlla che l'immagine dichiarata esista (regola 6 per le cover, regola 10 per le band)."
+          JSON="$(python3 -c 'import json,os;print(json.dumps({"title":os.environ["TITLE"],"body":os.environ["BODY"],"head":os.environ["BRANCH"],"base":"main"}))')"
+          CODE="$(curl -sS -o /tmp/pr.json -w '%{http_code}' -X POST \
+            -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
+            -d "$JSON" "${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}/pulls")"
+          case "$CODE" in
+            201) echo "::notice::PR aperta per ${BRANCH}";;
+            409) echo "::notice::PR già aperta per ${BRANCH}";;
+            *) cat /tmp/pr.json; exit 1;;
+          esac
