@@ -141,6 +141,10 @@ jobs:
   review:
     name: Review LLM (advisory)
     runs-on: ubuntu-latest
+    # Ultima di proposito: è advisory e con un runner solo non deve rubare lo
+    # slot al job che produce l'immagine.
+    needs:
+      - image
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -153,6 +157,7 @@ jobs:
           profile: bugs
           scope: diff
           fail-on: none
+          max-bytes: "20000"
           gateway-key: ${{ secrets.OPENCODE_API_KEY }}
       - name: Review sicurezza (consiglia soltanto)
         continue-on-error: true
@@ -162,6 +167,7 @@ jobs:
           exposure: lan
           scope: diff
           fail-on: none
+          max-bytes: "20000"
           gateway-key: ${{ secrets.OPENCODE_API_KEY }}
 
   image:
