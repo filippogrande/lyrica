@@ -1,8 +1,8 @@
 name: CI (PR)
 
 # Gate deterministici (build, gofmt, vet, test, validazione contenuti, gitleaks,
-# trivy) + review LLM advisory. Gli errori si rimandano come annotation: i log
-# del job richiedono il login.
+# trivy, govulncheck) + review LLM advisory. Gli errori si rimandano come
+# annotation: i log del job richiedono il login.
 
 on:
   pull_request:
@@ -19,11 +19,12 @@ jobs:
 
       # Il toolchain non arriva dal marketplace: si usa quello del runner se è
       # già la versione giusta, altrimenti si scarica dal sito ufficiale di Go.
-      - name: Go 1.27.3
+      # 1.27.5 e non 1.27.3: la stdlib precedente porta GO-2026-6859.
+      - name: Go 1.27.5
         shell: bash
         run: |
           set -euo pipefail
-          V=1.27.3
+          V=1.27.5
           if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
             echo "go ${V} già presente nel runner"
             exit 0
@@ -37,10 +38,15 @@ jobs:
       - name: Risolvi le dipendenze
         run: go mod tidy
 
+      # La versione del generatore segue go.mod, NON una versione scritta qui:
+      # se il runtime templ viene aggiornato (Renovate) e il generatore resta
+      # indietro, il codice generato chiama funzioni che il runtime non ha più
+      # (undefined: templ.ResolveAttributeValue) e la build muore senza che il
+      # diff c'entri nulla.
       - name: Genera i template Templ
         run: |
           set -euo pipefail
-          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+          if ! go run github.com/a-h/templ/cmd/templ generate > /tmp/templ.log 2>&1; then
             echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
             exit 1
           fi
@@ -72,6 +78,17 @@ jobs:
             exit 1
           fi
 
+      # Gate, non advisory: trivy guarda i manifest ma non la standard library,
+      # quindi senza questo un CVE del runtime Go passa inosservato.
+      - name: Vulnerabilità di codice e stdlib (govulncheck)
+        run: |
+          set -euo pipefail
+          if ! go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > /tmp/vuln.log 2>&1; then
+            echo "::error::govulncheck ha trovato vulnerabilità: $(awk '{printf "%s%%0A", $0}' /tmp/vuln.log | head -c 3000)"
+            exit 1
+          fi
+          echo "govulncheck: nessuna vulnerabilità nota"
+
   valida:
     name: Valida e genera
     runs-on: ubuntu-latest
@@ -79,11 +96,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Go 1.27.3
+      - name: Go 1.27.5
         shell: bash
         run: |
           set -euo pipefail
-          V=1.27.3
+          V=1.27.5
           if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
             echo "go ${V} già presente nel runner"
             exit 0
@@ -100,7 +117,7 @@ jobs:
       - name: Genera i template Templ
         run: |
           set -euo pipefail
-          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+          if ! go run github.com/a-h/templ/cmd/templ generate > /tmp/templ.log 2>&1; then
             echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
             exit 1
           fi
