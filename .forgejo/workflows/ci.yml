@@ -46,12 +46,9 @@ jobs:
       - name: Genera i template Templ
         run: |
           set -euo pipefail
-          if ! go run github.com/a-h/templ/cmd/templ generate > /tmp/templ.log 2>&1; then
-            echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
-            exit 1
-          fi
-
-      # Advisory, non bloccante: il repo ha 9 file mai passati da gofmt (build e
+          TV="$(go list -m -f '{{.Version}}' github.com/a-h/templ)"
+          echo "generatore templ: ${TV} (versione letta da go.mod)"
+          if ! go run "github.com/a-h/templ/cmd/templ@${TV}" generate > /tmp/templ.log 2>&1; then mai passati da gofmt (build e
       # render). Formattarli è una PR a parte, non un permesso per toccare il
       # codice dentro la migrazione della CI.
       - name: Formattazione (advisory)
@@ -117,7 +114,9 @@ jobs:
       - name: Genera i template Templ
         run: |
           set -euo pipefail
-          if ! go run github.com/a-h/templ/cmd/templ generate > /tmp/templ.log 2>&1; then
+          TV="$(go list -m -f '{{.Version}}' github.com/a-h/templ)"
+          echo "generatore templ: ${TV} (versione letta da go.mod)"
+          if ! go run "github.com/a-h/templ/cmd/templ@${TV}" generate > /tmp/templ.log 2>&1; then
             echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
             exit 1
           fi
