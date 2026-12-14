@@ -16,11 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Go 1.27.3
+      - name: Go 1.27.5
         shell: bash
         run: |
           set -euo pipefail
-          V=1.27.3
+          V=1.27.5
           if command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION 2>/dev/null)" = "go${V}" ]; then
             echo "go ${V} già presente nel runner"
             exit 0
@@ -34,10 +34,11 @@ jobs:
       - name: Risolvi le dipendenze
         run: go mod tidy
 
+      # Il generatore segue go.mod: pinnarlo a mano lo fa divergere dal runtime.
       - name: Genera i template Templ
         run: |
           set -euo pipefail
-          if ! go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate > /tmp/templ.log 2>&1; then
+          if ! go run github.com/a-h/templ/cmd/templ generate > /tmp/templ.log 2>&1; then
             echo "::error::templ generate fallito: $(awk '{printf "%s%%0A", $0}' /tmp/templ.log | head -c 1200)"
             exit 1
           fi
