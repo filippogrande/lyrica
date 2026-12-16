@@ -28,8 +28,8 @@ COPY . .
 RUN go mod tidy
 
 # 3) i file .templ diventano Go: senza questo passo il progetto non compila.
-# Il generatore segue go.mod come in CI: pinnarlo qui mean data una build che
-# muore con «undefined: templ.ResolveAttributeValue» al primo bump di templ
+# Il generatore segue go.mod come in CI: pinnarlo qui dà una build che muore
+# con «undefined: templ.ResolveAttributeValue» al primo bump di templ
 # (ed è quello che succedeva alla PR di Renovate).
 RUN TV="$(go list -m -f '{{.Version}}' github.com/a-h/templ)" \
     && echo "generatore templ: ${TV} (versione letta da go.mod)" \
