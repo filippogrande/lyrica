@@ -9,7 +9,7 @@
 # cambia un contenuto o un asset.
 
 # --- Stage 1: build -----------------------------------------------------
-FROM golang:1.27.3-alpine3.24 AS build
+FROM golang:1.27.5-alpine3.24 AS build
 
 WORKDIR /src
 
@@ -27,8 +27,13 @@ RUN go mod download
 COPY . .
 RUN go mod tidy
 
-# 3) i file .templ diventano Go: senza questo passo il progetto non compila
-RUN go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate
+# 3) i file .templ diventano Go: senza questo passo il progetto non compila.
+# Il generatore segue go.mod come in CI: pinnarlo qui mean data una build che
+# muore con «undefined: templ.ResolveAttributeValue» al primo bump di templ
+# (ed è quello che succedeva alla PR di Renovate).
+RUN TV="$(go list -m -f '{{.Version}}' github.com/a-h/templ)" \
+    && echo "generatore templ: ${TV} (versione letta da go.mod)" \
+    && go run "github.com/a-h/templ/cmd/templ@${TV}" generate
 
 # 4) CSS di terze parti (Bootstrap 5.3.8) dentro l'immagine.
 # Invocato come "bash scripts/..." e NON "./scripts/...": il file non ha il bit
